@@ -7,8 +7,15 @@ client = anthropic.Anthropic()
 MODEL = "claude-sonnet-4-6"
 
 def fetch_url(url: str) -> str:
-    response = requests.get(url, timeout=10)
-    return response.text[:5000]
+    try:
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        text = response.text[:5000]
+        if len(text.strip()) < 100:
+            return f"[Page at {url} returned very little content ({len(text)} chars). May be JS-rendered or blocked.]"
+        return text
+    except requests.RequestException as e:
+        return f"[Failed to fetch {url}: {e}]"
 
 def extract_links(html: str) -> list[str]:
     links = re.findall(r'href="(https?://[^"]+)"', html)
@@ -79,7 +86,11 @@ def agent_loop(user_message: str, max_iterations: int = 10) -> str:
                     "content": result,
                 })
         messages.append({"role": "user", "content": tool_results})
-    raise RuntimeError("Hit max iterations without end_turn")
+    # Out of budget. Return whatever text the model last produced, if any.
+    final_text = "".join(
+        b.text for b in response.content if b.type == "text"
+    )
+    return final_text or "[Agent hit iteration limit without a final answer]"
 
 if __name__ == "__main__":
     answer = agent_loop(
